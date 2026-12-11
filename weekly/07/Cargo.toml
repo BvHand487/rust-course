@@ -1,0 +1,6 @@
+[package]
+name = "cinema_booking_homework"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
