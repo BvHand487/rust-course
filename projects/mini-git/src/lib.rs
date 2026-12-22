@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
-use std::io;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use crate::DiffKind::{FileAdded, FileDeleted, FileModified};
@@ -24,9 +24,9 @@ impl std::borrow::Borrow<str> for BranchName {
 }
 
 pub struct Commit {
-    pub parent: Option<CommitId>,
-    pub message: String,
-    pub files: HashMap<PathBuf, String>,
+    parent: Option<CommitId>,
+    message: String,
+    files: HashMap<PathBuf, String>,
 }
 
 #[derive(Debug)]
@@ -56,7 +56,6 @@ pub enum DiffLine<'a> {
     Unchanged(&'a str),
 }
 
-// no need for created, cuz created = modified("")
 #[derive(PartialEq, Eq)]
 enum FileChange {
     Deleted,
@@ -64,10 +63,10 @@ enum FileChange {
 }
 
 pub struct Repository {
-    pub commits: HashMap<CommitId, Commit>,
-    pub branches: HashMap<BranchName, CommitId>,
-    pub current_branch: BranchName,
-    pub changes: HashMap<PathBuf, FileChange>,
+    commits: HashMap<CommitId, Commit>,
+    branches: HashMap<BranchName, CommitId>,
+    current_branch: BranchName,
+    changes: HashMap<PathBuf, FileChange>,
 }
 
 /// Calculates longest common subsequence between A and B.
@@ -123,59 +122,47 @@ pub trait FileSystem {
 }
 
 #[derive(Debug)]
-pub struct StageError {
-    reason: String,
-}
-
-#[derive(Debug)]
-pub struct CommitError {
-    reason: String,
-}
-
-#[derive(Debug)]
-pub struct CheckoutError {
-    reason: String,
-}
-
-#[derive(Debug)]
-pub struct InvalidCommit {
-    reason: String,
-}
+pub struct InvalidCommit;
 
 #[derive(Debug, Eq, PartialEq)]
 pub struct DuplicateBranchError;
 
+#[derive(Debug)]
+pub enum StageError {
+    IOError,
+}
+
+#[derive(Debug)]
+pub enum CommitError {
+    NoMessage,
+    NoChanges,
+}
+
+#[derive(Debug)]
+pub enum CheckoutError {
+    UncommittedChanges,
+    UnknownBranch,
+    CommitNotFound,
+    IOError,
+}
+
 //  ------- convert errors automaticaly-------
 
 impl From<std::io::Error> for StageError {
-    fn from(err: std::io::Error) -> Self {
-        Self {
-            reason: err.to_string(),
-        }
+    fn from(_: std::io::Error) -> Self {
+        StageError::IOError
     }
 }
 
-impl From<std::io::Error> for CommitError {
-    fn from(err: std::io::Error) -> Self {
-        Self {
-            reason: err.to_string(),
-        }
+impl From<InvalidCommit> for CheckoutError {
+    fn from(_: InvalidCommit) -> Self {
+        Self::CommitNotFound
     }
 }
 
 impl From<std::io::Error> for CheckoutError {
-    fn from(err: std::io::Error) -> Self {
-        Self {
-            reason: err.to_string(),
-        }
-    }
-}
-
-impl From<std::io::Error> for InvalidCommit {
-    fn from(err: std::io::Error) -> Self {
-        Self {
-            reason: err.to_string(),
-        }
+    fn from(_: std::io::Error) -> Self {
+        Self::IOError
     }
 }
 
@@ -261,9 +248,7 @@ impl Repository {
             }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => FileChange::Deleted,
             Err(err) => {
-                return Err(StageError {
-                    reason: err.to_string(),
-                });
+                return Err(err.into());
             }
         };
 
@@ -274,22 +259,16 @@ impl Repository {
 
     // helper to get a commit by id\
     fn get_commit(&self, id: CommitId) -> Result<&Commit, InvalidCommit> {
-        self.commits.get(&id).ok_or(InvalidCommit {
-            reason: format!("Commit id {:?} doesn't exist.", id.0),
-        })
+        self.commits.get(&id).ok_or(InvalidCommit)
     }
 
     pub fn commit(&mut self, message: &str) -> Result<CommitId, CommitError> {
         if message.is_empty() {
-            return Err(CommitError {
-                reason: "Commit message is empty.".to_string(),
-            });
+            return Err(CommitError::NoMessage);
         }
 
         if self.changes.is_empty() {
-            return Err(CommitError {
-                reason: "No staged changes.".to_string(),
-            });
+            return Err(CommitError::NoChanges);
         }
 
         let branch = self.current_branch();
@@ -328,20 +307,17 @@ impl Repository {
         fs: &mut dyn FileSystem,
     ) -> Result<(), CheckoutError> {
         if !self.changes.is_empty() {
-            return Err(CheckoutError {
-                reason: "There is uncommited changes.".to_string(),
-            });
+            return Err(CheckoutError::UncommittedChanges);
         }
 
         let files = self.current_files();
 
-        let &head = self.branches.get(branch_name).ok_or(CheckoutError {
-            reason: "This branch doesn't exist.".to_string(),
-        })?;
+        let &head = self
+            .branches
+            .get(branch_name)
+            .ok_or(CheckoutError::UnknownBranch)?;
 
-        let commit = self
-            .get_commit(head)
-            .map_err(|e| CheckoutError { reason: e.reason })?;
+        let commit = self.get_commit(head)?;
 
         // delete
         for path in files.keys() {
