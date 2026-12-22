@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::io;
-use std::iter::zip;
 use std::path::{Path, PathBuf};
 
 use crate::DiffKind::{FileAdded, FileDeleted, FileModified};
@@ -30,6 +29,7 @@ pub struct Commit {
     pub files: HashMap<PathBuf, String>,
 }
 
+#[derive(Debug)]
 pub struct Branch {
     pub name: BranchName,
     pub head: CommitId,
@@ -142,7 +142,7 @@ pub struct InvalidCommit {
     reason: String,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct DuplicateBranchError;
 
 //  ------- convert errors automaticaly-------
@@ -313,8 +313,8 @@ impl Repository {
             files: files,
         };
 
-        // increment id
-        let id = CommitId(branch.head.0 + 1);
+        // понеже няма изтриване на commit-и, това би трябвало да работи
+        let id = CommitId(self.commits.len() as u64);
 
         self.commits.insert(id, commit);
         self.branches.insert(branch.name.to_owned(), id);
@@ -384,6 +384,10 @@ impl Repository {
             .chain(files_right.keys().filter(|&p| !files_left.contains_key(p)));
 
         for path in paths.into_iter() {
+            if files_left.get(path) == files_right.get(path) {
+                continue;
+            }
+
             let mut entry = DiffEntry {
                 path: path.to_owned(),
                 kind: FileModified,
@@ -446,14 +450,12 @@ impl Repository {
     }
 }
 
-fn main() {
-    println!("Hello, world!");
-}
-
 #[cfg(test)]
 mod tests {
     use super::longest_common_subsequence as lcs;
     use super::*;
+
+    // --------------- longest_common_subsequence tests ---------------
 
     #[test]
     fn test_no_lcs() {
@@ -474,5 +476,77 @@ mod tests {
             lcs(&[1, 3, 4, 5, 7], &[1, 2, 3, 5, 6, 7]),
             vec![(0, 0), (1, 2), (3, 3), (4, 5)]
         );
+    }
+
+    // --------------- repository tests ---------------
+
+    const MAIN: &str = "main";
+    const NEW: &str = "new";
+
+    #[test]
+    fn test_init() {
+        let repo = Repository::init(MAIN);
+
+        assert_eq!(repo.commits.len(), 1);
+        assert_eq!(repo.branches.len(), 1);
+
+        let branch = repo.branches.get(MAIN).unwrap();
+        let commit = repo.commits.get(branch).unwrap();
+
+        assert_eq!(repo.current_branch, BranchName(MAIN.to_owned()));
+        assert_eq!(commit.parent, None);
+        assert!(commit.files.is_empty());
+    }
+
+    #[test]
+    fn test_new_branch() {
+        let mut repo = Repository::init(MAIN);
+        let head = repo.current_head();
+
+        let new_branch = repo.new_branch(NEW).unwrap();
+        assert_eq!(new_branch, BranchName(NEW.to_owned()));
+        assert_eq!(repo.branches.len(), 2);
+
+        // new branch shouldnt checkout, so current branch should still be main
+        assert_eq!(repo.current_branch, BranchName(MAIN.to_owned()));
+
+        // both branches should point to the same commit
+        assert_eq!(repo.branches.get(MAIN), Some(&head));
+        assert_eq!(repo.branches.get(NEW), Some(&head));
+    }
+
+    #[test]
+    fn test_new_branch_duplicate() {
+        let mut repo = Repository::init(MAIN);
+        let head = repo.current_head();
+
+        assert_eq!(repo.new_branch(MAIN), Err(DuplicateBranchError));
+
+        // check stuff is unchanged
+        assert_eq!(repo.branches.get(MAIN), Some(&head));
+        assert_eq!(repo.branches.len(), 1);
+    }
+
+    #[test]
+    fn test_branch() {
+        let repo = Repository::init(MAIN);
+
+        let branch = repo.branch(MAIN).expect("Branch should exist");
+        let head = repo.current_head();
+        assert_eq!(branch.name, BranchName(MAIN.to_owned()));
+        assert_eq!(branch.head, head);
+
+        // shouldnt exist
+        assert!(repo.branch(NEW).is_none());
+    }
+
+    #[test]
+    fn test_current_branch() {
+        let repo = Repository::init(MAIN);
+
+        let branch = repo.current_branch();
+        let head = repo.current_head();
+        assert_eq!(branch.name, BranchName(MAIN.to_owned()));
+        assert_eq!(branch.head, head);
     }
 }
