@@ -3,8 +3,6 @@ use std::hash::{Hash, Hasher};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-use crate::DiffKind::{FileAdded, FileDeleted, FileModified};
-
 fn hash<T: Hash + ?Sized>(value: &T) -> u64 {
     let mut hasher = std::hash::DefaultHasher::new();
     value.hash(&mut hasher);
@@ -366,22 +364,22 @@ impl Repository {
 
             let mut entry = DiffEntry {
                 path: path.to_owned(),
-                kind: FileModified,
+                kind: DiffKind::FileModified,
                 lines: Vec::new(),
             };
 
             let (content_left, content_right): (&str, &str) =
                 match (files_left.get(path), files_right.get(path)) {
                     (Some(left), Some(right)) => {
-                        entry.kind = FileModified;
+                        entry.kind = DiffKind::FileModified;
                         (left, right)
                     }
                     (Some(left), None) => {
-                        entry.kind = FileDeleted;
+                        entry.kind = DiffKind::FileDeleted;
                         (left, "")
                     }
                     (None, Some(right)) => {
-                        entry.kind = FileAdded;
+                        entry.kind = DiffKind::FileAdded;
                         ("", right)
                     }
                     _ => unreachable!(),
